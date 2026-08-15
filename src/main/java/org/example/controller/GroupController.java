@@ -46,12 +46,6 @@ public class GroupController {
                 String role = authService.getRoleFromToken(token);
                 System.out.println("🔍 Create Group - Email: " + email + ", Role: " + role);
                 
-                // Only admins can create groups
-                if (!authService.isAdmin(token)) {
-                    System.out.println("❌ User is NOT admin. Role in token: " + role);
-                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Only admins can create groups. Your role: " + role);
-                }
-                
                 GroupResponse response = groupService.createGroup(request, email);
                 return ResponseEntity.status(HttpStatus.CREATED).body(response);
             }
@@ -151,11 +145,6 @@ public class GroupController {
                 String token = authHeader.substring(7);
                 String email = authService.getEmailFromToken(token);
                 
-                // Only admins can add members to groups
-                if (!authService.isAdmin(token)) {
-                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Only admins can add members to groups");
-                }
-                
                 GroupResponse response = groupService.addMemberToGroup(groupId, memberEmail, email);
                 return ResponseEntity.ok(response);
             }
@@ -247,11 +236,6 @@ public class GroupController {
                 String token = authHeader.substring(7);
                 String email = authService.getEmailFromToken(token);
                 
-                // Only admins can add members to groups
-                if (!authService.isAdmin(token)) {
-                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Only admins can add members to groups");
-                }
-                
                 GroupResponse response = groupService.addMultipleMembersToGroup(groupId, memberEmails, email);
                 return ResponseEntity.ok(response);
             }
@@ -290,12 +274,12 @@ public class GroupController {
         try {
             if (authHeader != null && authHeader.startsWith("Bearer ")) {
                 String token = authHeader.substring(7);
-                authService.getEmailFromToken(token);
+                String email = authService.getEmailFromToken(token);
 
-                // Only admins can view group members
-                if (!authService.isAdmin(token)) {
+                // Only group members or admins can view group members
+                if (!groupService.isUserMemberOrAdmin(groupId, email)) {
                     return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                            .body("Only admins can view group members");
+                            .body("Only group members or admins can view group members");
                 }
 
                 List<GroupMemberResponse> members = groupService.getGroupMembers(groupId);
@@ -322,11 +306,6 @@ public class GroupController {
             if (authHeader != null && authHeader.startsWith("Bearer ")) {
                 String token = authHeader.substring(7);
                 String email = authService.getEmailFromToken(token);
-                
-                // Only admins can remove members from groups
-                if (!authService.isAdmin(token)) {
-                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Only admins can remove members from groups");
-                }
                 
                 GroupResponse response = groupService.removeMemberFromGroup(groupId, memberEmail, email);
                 return ResponseEntity.ok(response);

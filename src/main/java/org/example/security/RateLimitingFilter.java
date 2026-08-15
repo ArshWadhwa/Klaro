@@ -11,13 +11,21 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 @Component
 public class RateLimitingFilter implements Filter {
+    // filter , basically checks every incoming http request , before it comes to ur controillers
+    // implements filter - part of the Jakarta Servlet API
+
 
     private final ConcurrentHashMap<String, RequestTracker> trackers = new ConcurrentHashMap<>();
     private static final int MAX_REQUESTS_PER_MINUTE = 100;
+    // concurrent hashmap , is basically much more faster in multi threaded , as a lot of threads are there , than a nrotmal one ( better for single threaded)
+    // its thread safe..
+    //ConcurrentHashMap allows threads to work in parallel, making it drastically faster under heavy thread contention.
 
     @Override
+    //
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
             throws IOException, ServletException {
+
         if (request instanceof HttpServletRequest) {
             HttpServletRequest httpRequest = (HttpServletRequest) request;
             String ip = httpRequest.getRemoteAddr();

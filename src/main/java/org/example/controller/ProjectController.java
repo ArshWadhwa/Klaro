@@ -26,21 +26,24 @@ import java.util.List;
 @RequestMapping("/projects")
 public class ProjectController {
 
-    @Autowired private ProjectService service;
-    @Autowired private AuthService authService;
-    @Autowired private org.example.service.GroupService groupService;
+    @Autowired
+    private ProjectService service;
+    @Autowired
+    private AuthService authService;
+    @Autowired
+    private org.example.service.GroupService groupService;
 
     @GetMapping("/groups/{groupId}/projects")
     public ResponseEntity<?> getProjectsByGroup(
             @PathVariable Long groupId,
-            @RequestHeader("Authorization") String authHeader
-            ){
+            @RequestHeader("Authorization") String authHeader) {
         try {
             if (authHeader != null && authHeader.startsWith("Bearer ")) {
                 String token = authHeader.substring(7);
                 String email = authService.getEmailFromToken(token);
                 if (!groupService.isUserMemberOrAdmin(groupId, email)) {
-                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Only group members or admins can view group projects");
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                            .body("Only group members or admins can view group projects");
                 }
                 List<ProjectResponse> projects = service.getProjectsByGroup(groupId);
                 return ResponseEntity.ok(projects);
@@ -54,18 +57,18 @@ public class ProjectController {
     @PostMapping
     public ResponseEntity<?> createProject(
             @Validated @RequestBody CreateProjectRequest request,
-            @RequestHeader("Authorization") String authHeader
-            ){
+            @RequestHeader("Authorization") String authHeader) {
         try {
             if (authHeader != null && authHeader.startsWith("Bearer ")) {
                 String token = authHeader.substring(7);
                 String email = authService.getEmailFromToken(token);
-                
+
                 // Only admins can create projects
-                if (!authService.isAdmin(token)) {
-                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Only admins can create projects");
-                }
-                
+                // if (!authService.isAdmin(token)) {
+                // return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Only admins can
+                // create projects");
+                // }
+
                 ProjectResponse response = service.createProject(request, email);
                 return ResponseEntity.status(HttpStatus.CREATED).body(response);
             }
@@ -77,13 +80,12 @@ public class ProjectController {
 
     @GetMapping
     public ResponseEntity<?> getUserProjects(
-            @RequestHeader("Authorization") String authHeader
-            ){
+            @RequestHeader("Authorization") String authHeader) {
         try {
             if (authHeader != null && authHeader.startsWith("Bearer ")) {
                 String token = authHeader.substring(7);
                 String email = authService.getEmailFromToken(token);
-                
+
                 // Users see only their assigned projects (projects in their groups)
                 // Admins can see all projects they created
                 List<ProjectResponse> projects;
@@ -92,7 +94,7 @@ public class ProjectController {
                 } else {
                     projects = service.getProjectsByUserGroups(email);
                 }
-                
+
                 return ResponseEntity.ok(projects);
             }
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Missing or invalid authorization header");
@@ -103,18 +105,17 @@ public class ProjectController {
 
     @GetMapping("/all")
     public ResponseEntity<?> getAllProjects(
-            @RequestHeader("Authorization") String authHeader
-            ){
+            @RequestHeader("Authorization") String authHeader) {
         try {
             if (authHeader != null && authHeader.startsWith("Bearer ")) {
                 String token = authHeader.substring(7);
                 authService.getEmailFromToken(token);
-                
+
                 // Only admins can view all projects
                 if (!authService.isAdmin(token)) {
                     return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Only admins can view all projects");
                 }
-                
+
                 List<ProjectResponse> projects = service.getAllProjects();
                 return ResponseEntity.ok(projects);
             }
@@ -124,5 +125,3 @@ public class ProjectController {
         }
     }
 }
-
-

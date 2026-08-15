@@ -64,7 +64,7 @@ public class User {
         if (this == o) return true;
         if (!(o instanceof User)) return false;
         User user = (User) o;
-        return id != null && id.equals(user.id);
+        return id != null && id.equals(user.getId());
     }
 
     @Override

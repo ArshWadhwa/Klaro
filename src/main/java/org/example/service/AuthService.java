@@ -53,7 +53,7 @@ public class AuthService {
         user.setFullName(signupRequest.getFullName());
         user.setEmail(signupRequest.getEmail());
         user.setPassword(passwordEncoder.encode(signupRequest.getPassword()));
-        user.setRole(signupRequest.getRole()); // Set the role from request
+        user.setRole(Role.ROLE_USER); // Default all signups to ROLE_USER
 
         System.out.println("Saving user to DB: " + user.getEmail() + " with role: " + user.getRole());
         userRepository.save(user);

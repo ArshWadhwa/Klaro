@@ -80,7 +80,8 @@ public class Group {
     }
 
     public boolean isOwner(User user) {
-        return this.owner.equals(user);
+        if (this.owner == null || user == null) return false;
+        return this.owner.getId() != null && this.owner.getId().equals(user.getId());
     }
 
     @PreUpdate
@@ -92,7 +93,7 @@ public class Group {
         if (this == o) return true;
         if (!(o instanceof Group)) return false;
         Group group = (Group) o;
-        return id != null && id.equals(group.id);
+        return id != null && id.equals(group.getId());
     }
 
     @Override
