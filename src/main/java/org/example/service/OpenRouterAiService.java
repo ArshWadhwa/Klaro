@@ -24,25 +24,38 @@ public class OpenRouterAiService {
 
     private static final Logger logger = LoggerFactory.getLogger(OpenRouterAiService.class);
 
-    @Value("${groq.api.key}")
-    private String groqApiKey;
+    @Value("${openrouter.api.key}")
+    private String openRouterApiKey;
 
-    @Value("${ai.max-tokens:3072}")
+    @Value("${openrouter.api.url:https://openrouter.ai/api/v1/chat/completions}")
+    private String openRouterApiUrl;
+
+    @Value("${openrouter.site.url:https://klaro.app}")
+    private String siteUrl;
+
+    @Value("${openrouter.site.name:Klaro}")
+    private String siteName;
+
+    @Value("${ai.max-tokens:4096}")
     private int maxTokens;
 
-    private static final String GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
-
-    // Groq production models — tried in order, first working one wins
-    private static final String[] GROQ_MODELS = {
-            "groq/compound-mini",
-            "groq/compound",
-            "openai/gpt-oss-20b",
-            "openai/gpt-oss-120b"
+    // OpenRouter Free Models — tried in order, first working one wins
+    private static final String[] OPENROUTER_MODELS = {
+            "stealth/ox-alpha",
+            "nvidia/nemotron-3.5-lightning:free",
+            "poolside/laguna-s-2.1:free",
+            "ling-flash:free",
+            "nvidia/nemotron-3-super-120b-a12b:free",
+            "meta-llama/llama-3.3-70b-instruct:free",
+            "google/gemini-2.0-flash-exp:free",
+            "deepseek/deepseek-r1:free",
+            "meta-llama/llama-3.1-8b-instruct:free",
+            "qwen/qwen-2.5-72b-instruct:free"
     };
 
     private final OkHttpClient client = new OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .build();
 
@@ -56,24 +69,24 @@ public class OpenRouterAiService {
     public AIResponse generateContent(String userContent, String systemPrompt) {
         Exception lastException = null;
 
-        for (String model : GROQ_MODELS) {
+        for (String model : OPENROUTER_MODELS) {
             try {
-                logger.info("🤖 Trying Groq model: {}", model);
-                String result = callGroq(model, userContent, systemPrompt);
-                logger.info("✅ AI response received from Groq model: {}", model);
+                logger.info("🤖 Trying OpenRouter model: {}", model);
+                String result = callOpenRouter(model, userContent, systemPrompt);
+                logger.info("✅ AI response received from OpenRouter model: {}", model);
                 return new AIResponse(result);
             } catch (Exception e) {
-                logger.warn("⚠️ Groq model {} failed: {} — trying next...", model, e.getMessage());
+                logger.warn("⚠️ OpenRouter model {} failed: {} — trying next...", model, e.getMessage());
                 lastException = e;
             }
         }
 
-        logger.error("❌ All Groq models failed. Last error: {}",
+        logger.error("❌ All OpenRouter models failed. Last error: {}",
                 lastException != null ? lastException.getMessage() : "unknown");
         return new AIResponse("⚠️ AI service is temporarily unavailable. Please try again in a moment.");
     }
 
-    private String callGroq(String model, String userContent, String systemPrompt) throws IOException {
+    private String callOpenRouter(String model, String userContent, String systemPrompt) throws IOException {
         ObjectNode root = mapper.createObjectNode();
         root.put("model", model);
 
@@ -105,8 +118,10 @@ public class OpenRouterAiService {
                 MediaType.get("application/json; charset=utf-8"));
 
         Request httpRequest = new Request.Builder()
-                .url(GROQ_API_URL)
-                .addHeader("Authorization", "Bearer " + groqApiKey)
+                .url(openRouterApiUrl)
+                .addHeader("Authorization", "Bearer " + openRouterApiKey)
+                .addHeader("HTTP-Referer", siteUrl)
+                .addHeader("X-Title", siteName)
                 .addHeader("Content-Type", "application/json")
                 .post(body)
                 .build();
@@ -116,7 +131,7 @@ public class OpenRouterAiService {
             String responseBody = responseBodyObj != null ? responseBodyObj.string() : "";
 
             if (!response.isSuccessful()) {
-                logger.error("Groq [{}] HTTP {}: {}", model, response.code(), responseBody);
+                logger.error("OpenRouter [{}] HTTP {}: {}", model, response.code(), responseBody);
                 throw new IOException("HTTP " + response.code() + ": " + responseBody);
             }
 
@@ -124,17 +139,17 @@ public class OpenRouterAiService {
 
             if (rootNode.has("error")) {
                 String errorMsg = rootNode.path("error").path("message").asText(responseBody);
-                throw new IOException("Groq API error: " + errorMsg);
+                throw new IOException("OpenRouter API error: " + errorMsg);
             }
 
             JsonNode choices = rootNode.path("choices");
             if (choices.isMissingNode() || choices.isEmpty()) {
-                throw new IOException("No choices in Groq response: " + responseBody);
+                throw new IOException("No choices in OpenRouter response: " + responseBody);
             }
 
             String content = choices.get(0).path("message").path("content").asText("");
             if (content.isBlank()) {
-                throw new IOException("Empty content from Groq: " + responseBody);
+                throw new IOException("Empty content from OpenRouter: " + responseBody);
             }
 
             return content;
@@ -142,15 +157,15 @@ public class OpenRouterAiService {
     }
 
     /**
-     * Streams LLM token chunks line-by-line from Groq's SSE API.
+     * Streams LLM token chunks line-by-line from OpenRouter's SSE API.
      */
     public void streamContent(String userContent, String systemPrompt, Consumer<String> chunkConsumer)
             throws IOException {
         Exception lastException = null;
 
-        for (String model : GROQ_MODELS) {
+        for (String model : OPENROUTER_MODELS) {
             try {
-                logger.info("🤖 Streaming AI response using Groq model: {}", model);
+                logger.info("🤖 Streaming AI response using OpenRouter model: {}", model);
                 Map<String, Object> payload = Map.of(
                         "model", model,
                         "temperature", 0.3,
@@ -165,8 +180,10 @@ public class OpenRouterAiService {
                         MediaType.get("application/json; charset=utf-8"));
 
                 Request httpRequest = new Request.Builder()
-                        .url(GROQ_API_URL)
-                        .addHeader("Authorization", "Bearer " + groqApiKey)
+                        .url(openRouterApiUrl)
+                        .addHeader("Authorization", "Bearer " + openRouterApiKey)
+                        .addHeader("HTTP-Referer", siteUrl)
+                        .addHeader("X-Title", siteName)
                         .addHeader("Content-Type", "application/json")
                         .post(body)
                         .build();
@@ -174,7 +191,7 @@ public class OpenRouterAiService {
                 try (Response response = client.newCall(httpRequest).execute()) {
                     if (!response.isSuccessful()) {
                         String errBody = response.body() != null ? response.body().string() : "";
-                        throw new IOException("Groq stream HTTP " + response.code() + ": " + errBody);
+                        throw new IOException("OpenRouter stream HTTP " + response.code() + ": " + errBody);
                     }
 
                     ResponseBody responseBody = response.body();
@@ -213,7 +230,7 @@ public class OpenRouterAiService {
                 // If streaming succeeded, return successfully
                 return;
             } catch (Exception e) {
-                logger.warn("⚠️ Groq streaming with model {} failed: {} — trying next model...", model, e.getMessage());
+                logger.warn("⚠️ OpenRouter streaming with model {} failed: {} — trying next model...", model, e.getMessage());
                 lastException = e;
             }
         }
@@ -221,7 +238,7 @@ public class OpenRouterAiService {
         if (lastException instanceof IOException) {
             throw (IOException) lastException;
         }
-        throw new IOException("All Groq streaming models failed: "
+        throw new IOException("All OpenRouter streaming models failed: "
                 + (lastException != null ? lastException.getMessage() : "unknown"));
     }
 }

@@ -261,7 +261,7 @@ public class RAGService {
 
         // Optimization: For short documents, return the full text for 100% complete
         // coverage
-        if (extractedText.length() <= 60000) {
+        if (extractedText.length() <= 12000) {
             logger.info("📄 Document {} is short ({} chars) — using full text for 100% coverage",
                     documentId, extractedText.length());
             return "[Document: " + document.getFileName() + " - Full Text]\n" + extractedText;
@@ -279,14 +279,16 @@ public class RAGService {
         // Perform advanced Hybrid Search (Vector + Keyword) with Reciprocal Rank Fusion
         // Retrieve slightly larger pool (3x topK) for candidate selection
         int candidatePoolSize = Math.min(topK * 3, allChunks.size());
-        List<DocumentChunk> candidateChunks = performHybridSearch(documentId, allChunks, userQuery, candidatePoolSize, intent);
+        List<DocumentChunk> candidateChunks = performHybridSearch(documentId, allChunks, userQuery, candidatePoolSize,
+                intent);
 
         // Apply lightweight heuristic reranker
         List<DocumentChunk> topChunks = rerankChunks(candidateChunks, userQuery, intent);
         if (topChunks.size() > topK) {
             topChunks = topChunks.subList(0, topK);
         }
-        logger.info("🚀 Retrieved {} chunks via Hybrid Search (RRF) & Reranking for document {}", topChunks.size(), documentId);
+        logger.info("🚀 Retrieved {} chunks via Hybrid Search (RRF) & Reranking for document {}", topChunks.size(),
+                documentId);
 
         // Expand neighboring context & merge adjacent chunks
         return buildExpandedMergedContext(topChunks, allChunks, document.getFileName());
@@ -302,7 +304,8 @@ public class RAGService {
         float[] queryVec = embeddingService.getEmbedding(query);
         String pgVecLiteral = toPgVectorLiteral(queryVec);
 
-        // For direct lookups, use a higher threshold. For broad queries, keep it relaxed so we don't miss context.
+        // For direct lookups, use a higher threshold. For broad queries, keep it
+        // relaxed so we don't miss context.
         double minSimilarity = (intent == QueryIntent.FACT_LOOKUP) ? 0.35 : 0.15;
         double maxDistance = 1.0 - minSimilarity;
 
@@ -340,7 +343,8 @@ public class RAGService {
     /**
      * In-memory cosine similarity search as vector search fallback.
      */
-    private List<DocumentChunk> scoreAndRankChunksByEmbedding(List<DocumentChunk> chunks, String query, int limit, QueryIntent intent) {
+    private List<DocumentChunk> scoreAndRankChunksByEmbedding(List<DocumentChunk> chunks, String query, int limit,
+            QueryIntent intent) {
         float[] queryEmbedding = embeddingService.getEmbedding(query);
         List<Map.Entry<DocumentChunk, Double>> scored = new ArrayList<>();
         double minSimilarity = (intent == QueryIntent.FACT_LOOKUP) ? 0.35 : 0.15;
@@ -441,7 +445,8 @@ public class RAGService {
     }
 
     private List<DocumentChunk> rerankChunks(List<DocumentChunk> chunks, String query, QueryIntent intent) {
-        if (chunks == null || chunks.isEmpty()) return chunks;
+        if (chunks == null || chunks.isEmpty())
+            return chunks;
 
         String queryLower = query.toLowerCase(Locale.ROOT);
         String[] queryWords = queryLower.split("\\s+");
@@ -456,7 +461,7 @@ public class RAGService {
 
             // 1. Phrase matching: check if consecutive words from query appear in chunk
             for (int i = 0; i < queryWords.length - 1; i++) {
-                String bigram = queryWords[i] + " " + queryWords[i+1];
+                String bigram = queryWords[i] + " " + queryWords[i + 1];
                 if (textLower.contains(bigram)) {
                     score += 15.0; // strong boost for consecutive matching terms
                 }
@@ -468,7 +473,7 @@ public class RAGService {
                 if (textLower.contains(word)) {
                     wordMatches++;
                     score += 5.0;
-                    
+
                     // Count frequency of word
                     int index = 0;
                     while ((index = textLower.indexOf(word, index)) != -1) {
@@ -487,7 +492,8 @@ public class RAGService {
             // 3. Intent-based content matching
             if (intent == QueryIntent.EXHAUSTIVE_EXTRACTION) {
                 // Reward chunks with numeric tables, frequency units, or question marks
-                if (textLower.contains("ghz") || textLower.contains("mhz") || textLower.contains("khz") || textLower.contains("hz")) {
+                if (textLower.contains("ghz") || textLower.contains("mhz") || textLower.contains("khz")
+                        || textLower.contains("hz")) {
                     score += 20.0;
                 }
                 if (textLower.contains("ans:") || textLower.contains("answer:")) {
@@ -497,7 +503,8 @@ public class RAGService {
                     score += 15.0;
                 }
             } else if (intent == QueryIntent.MCQ_GENERATION || intent == QueryIntent.FLASHCARD_GENERATION) {
-                if (textLower.contains("ans:") || textLower.contains("answer:") || textLower.contains("?") || textLower.contains("correct answer")) {
+                if (textLower.contains("ans:") || textLower.contains("answer:") || textLower.contains("?")
+                        || textLower.contains("correct answer")) {
                     score += 20.0;
                 }
             }
@@ -564,7 +571,7 @@ public class RAGService {
         // Build context blocks, keeping track of character count
         StringBuilder sb = new StringBuilder();
         int totalChars = 0;
-        int maxContextChars = 64000; // ~16000 tokens of context, easily supported by Llama 3.1 on Groq
+        int maxContextChars = 32000; // ~8,000 tokens of high-quality context for OpenRouter models
 
         int blockNum = 1;
         for (List<Integer> group : groups) {
@@ -696,7 +703,7 @@ public class RAGService {
             case MCQ_GENERATION:
             case COMPARISON:
             default:
-                desired = 50; // Retrieve up to 50 chunks for comprehensive analysis
+                desired = 20; // Retrieve up to 20 chunks for comprehensive analysis
                 break;
         }
         return Math.max(1, Math.min(desired, chunkCount));
@@ -837,14 +844,18 @@ public class RAGService {
                 continue;
             }
 
-            // Check if this line starts a new question or structured item (e.g. "1.", "Q2.", "Question 3:")
+            // Check if this line starts a new question or structured item (e.g. "1.",
+            // "Q2.", "Question 3:")
             boolean isNewQuestionStart = trimmed.matches("^\\s*(\\d+|Q\\d+|Question\\s*\\d+)[\\.\\)\\:]\\s+.*");
-            
-            // Check if this line is part of an ongoing list, option, or answer (e.g. "a.", "Ans:", "- ", "* ")
-            // We do NOT want to split options or answer keys away from their question!
-            boolean isListItemOrOption = trimmed.matches("^\\s*([a-eA-E]|[\\-\\u2022\\*]|Ans|Answer)[\\.\\)\\:\\-]\\s+.*");
 
-            // Split block if we hit a new question, or if it's normal text and block has reached significant size
+            // Check if this line is part of an ongoing list, option, or answer (e.g. "a.",
+            // "Ans:", "- ", "* ")
+            // We do NOT want to split options or answer keys away from their question!
+            boolean isListItemOrOption = trimmed
+                    .matches("^\\s*([a-eA-E]|[\\-\\u2022\\*]|Ans|Answer)[\\.\\)\\:\\-]\\s+.*");
+
+            // Split block if we hit a new question, or if it's normal text and block has
+            // reached significant size
             boolean isNormalParagraphSplit = currentBlock.length() > 1000 && !isListItemOrOption;
 
             if ((isNewQuestionStart || isNormalParagraphSplit) && currentBlock.length() > 0) {
