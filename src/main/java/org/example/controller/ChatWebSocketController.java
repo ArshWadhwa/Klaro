@@ -60,50 +60,64 @@ public class ChatWebSocketController {
             @Payload ChatRequest request,
             Principal principal
     ) {
-        if (principal == null) {
-            logger.warn("Unauthenticated WebSocket message rejected for document {}", documentId);
-            return;
-        }
-
-        String userEmail = principal.getName();
-        logger.info("Received WebSocket message from [{}] for document [{}]", userEmail, documentId);
-
-        Document document = documentRepository.findById(documentId)
-                .orElseThrow(() -> new RuntimeException("Document not found: " + documentId));
-
-        User user = userRepository.findByEmail(userEmail)
-                .orElseThrow(() -> new RuntimeException("User not found: " + userEmail));
-
-        // 1. Save user message to PostgreSQL
-        ChatMessage userMessage = new ChatMessage();
-        userMessage.setDocument(document);
-        userMessage.setRole("user");
-        userMessage.setSenderEmail(userEmail);
-        userMessage.setSenderName(user.getFullName());
-        userMessage.setContent(request.getMessage());
-        userMessage.setCreatedAt(LocalDateTime.now());
-        ChatMessage savedUser = chatMessageRepository.save(userMessage);
-
-        // 2. Broadcast immediately to all connected room participants
         String topicDestination = "/topic/document." + documentId;
-        WsChatMessage broadcastPayload = new WsChatMessage(
-                savedUser.getId(),
-                documentId,
-                userEmail,
-                user.getFullName(),
-                request.getMessage(),
-                "user",
-                "CHAT",
-                savedUser.getCreatedAt()
-        );
+        try {
+            if (principal == null) {
+                logger.warn("Unauthenticated WebSocket message rejected for document {}", documentId);
+                return;
+            }
 
-        messagingTemplate.convertAndSend(topicDestination, broadcastPayload);
-        logger.info("📢 Broadcasted user message [{}] to topic [{}]", savedUser.getId(), topicDestination);
+            String userEmail = principal.getName();
+            logger.info("Received WebSocket message from [{}] for document [{}]", userEmail, documentId);
 
-        // 3. If AI mode is enabled, stream AI response asynchronously in background
-        if (request.isAiMode()) {
-            CompletableFuture.runAsync(
-                    () -> streamAiResponse(documentId, request.getMessage(), topicDestination));
+            Document document = documentRepository.findById(documentId)
+                    .orElseThrow(() -> new RuntimeException("Document not found: " + documentId));
+
+            User user = userRepository.findByEmail(userEmail)
+                    .orElseThrow(() -> new RuntimeException("User not found: " + userEmail));
+
+            // 1. Save user message to PostgreSQL
+            ChatMessage userMessage = new ChatMessage();
+            userMessage.setDocument(document);
+            userMessage.setRole("user");
+            userMessage.setSenderEmail(userEmail);
+            userMessage.setSenderName(user.getFullName());
+            userMessage.setContent(request.getMessage());
+            userMessage.setCreatedAt(LocalDateTime.now());
+            ChatMessage savedUser = chatMessageRepository.save(userMessage);
+
+            // 2. Broadcast immediately to all connected room participants
+            WsChatMessage broadcastPayload = new WsChatMessage(
+                    savedUser.getId(),
+                    documentId,
+                    userEmail,
+                    user.getFullName(),
+                    request.getMessage(),
+                    "user",
+                    "CHAT",
+                    savedUser.getCreatedAt()
+            );
+
+            messagingTemplate.convertAndSend(topicDestination, broadcastPayload);
+            logger.info("📢 Broadcasted user message [{}] to topic [{}]", savedUser.getId(), topicDestination);
+
+            // 3. If AI mode is enabled, stream AI response asynchronously in background
+            if (request.isAiMode()) {
+                CompletableFuture.runAsync(
+                        () -> streamAiResponse(documentId, request.getMessage(), topicDestination));
+            }
+        } catch (Exception e) {
+            logger.error("❌ Error handling WebSocket chat message: ", e);
+            messagingTemplate.convertAndSend(topicDestination, new WsChatMessage(
+                    null,
+                    documentId,
+                    "system@klaro",
+                    "System",
+                    "⚠️ Error: " + e.getMessage(),
+                    "system",
+                    "ERROR",
+                    LocalDateTime.now()
+            ));
         }
     }
 
