@@ -125,6 +125,18 @@ public class ChatWebSocketController {
         try {
             logger.info("🤖 Starting High-IQ AI streaming for document [{}]...", documentId);
 
+            // 0. Immediately broadcast TYPING state so frontend shows "AI is thinking..."
+            messagingTemplate.convertAndSend(destination, new WsChatMessage(
+                    null,
+                    documentId,
+                    "ai@system",
+                    "AI Assistant",
+                    "Thinking...",
+                    "assistant",
+                    "TYPING",
+                    LocalDateTime.now()
+            ));
+
             Document document = documentRepository.findById(documentId)
                     .orElseThrow(() -> new RuntimeException("Document not found: " + documentId));
 
