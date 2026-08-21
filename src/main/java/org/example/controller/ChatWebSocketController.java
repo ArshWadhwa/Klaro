@@ -197,6 +197,16 @@ public class ChatWebSocketController {
                         LocalDateTime.now()));
             });
 
+            // If streaming produced no chunks, fallback to direct completion
+            if (fullResponse.isEmpty()) {
+                logger.warn("⚠️ Stream returned empty response for doc [{}], invoking direct completion fallback...", documentId);
+                org.example.group.AIResponse direct = openRouterAiService.generateContent(
+                        promptBuilder.toString(), systemPrompt);
+                if (direct != null && direct.getAiSuggestion() != null && !direct.getAiSuggestion().isBlank()) {
+                    fullResponse.append(direct.getAiSuggestion());
+                }
+            }
+
             // 5. Save completed AI message to PostgreSQL
             ChatMessage aiChatMessage = new ChatMessage();
             aiChatMessage.setDocument(document);
