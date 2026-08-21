@@ -1,19 +1,23 @@
 package org.example.service;
 
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import org.example.group.AIRequest;
-import org.example.group.AIResponse;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import okhttp3.*;
+import org.example.group.AIRequest;
+import org.example.group.AIResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 @Service
 public class OpenRouterAiService {
@@ -28,10 +32,12 @@ public class OpenRouterAiService {
 
     private static final String GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
 
-    // Groq free models — tried in order, first working one wins
+    // Groq production models — tried in order, first working one wins
     private static final String[] GROQ_MODELS = {
-            "meta-llama/llama-4-scout-17b-16e-instruct",
-
+            "groq/compound-mini",
+            "groq/compound",
+            "openai/gpt-oss-20b",
+            "openai/gpt-oss-120b"
     };
 
     private final OkHttpClient client = new OkHttpClient.Builder()
@@ -67,14 +73,10 @@ public class OpenRouterAiService {
         return new AIResponse("⚠️ AI service is temporarily unavailable. Please try again in a moment.");
     }
 
-
-
     private String callGroq(String model, String userContent, String systemPrompt) throws IOException {
         ObjectNode root = mapper.createObjectNode();
         root.put("model", model);
 
-        // Lower temperature from 0.7 to 0.2 for factual extraction/lookup queries (less
-        // creativity, more accuracy)
         double temp = 0.7;
         if (systemPrompt.contains("exhaustive") || systemPrompt.contains("perfect recall")
                 || systemPrompt.contains("precise fact-lookup")) {
@@ -137,5 +139,89 @@ public class OpenRouterAiService {
 
             return content;
         }
+    }
+
+    /**
+     * Streams LLM token chunks line-by-line from Groq's SSE API.
+     */
+    public void streamContent(String userContent, String systemPrompt, Consumer<String> chunkConsumer)
+            throws IOException {
+        Exception lastException = null;
+
+        for (String model : GROQ_MODELS) {
+            try {
+                logger.info("🤖 Streaming AI response using Groq model: {}", model);
+                Map<String, Object> payload = Map.of(
+                        "model", model,
+                        "temperature", 0.3,
+                        "max_tokens", maxTokens,
+                        "stream", true,
+                        "messages", List.of(
+                                Map.of("role", "system", "content", systemPrompt),
+                                Map.of("role", "user", "content", userContent)));
+
+                RequestBody body = RequestBody.create(
+                        mapper.writeValueAsString(payload),
+                        MediaType.get("application/json; charset=utf-8"));
+
+                Request httpRequest = new Request.Builder()
+                        .url(GROQ_API_URL)
+                        .addHeader("Authorization", "Bearer " + groqApiKey)
+                        .addHeader("Content-Type", "application/json")
+                        .post(body)
+                        .build();
+
+                try (Response response = client.newCall(httpRequest).execute()) {
+                    if (!response.isSuccessful()) {
+                        String errBody = response.body() != null ? response.body().string() : "";
+                        throw new IOException("Groq stream HTTP " + response.code() + ": " + errBody);
+                    }
+
+                    ResponseBody responseBody = response.body();
+                    if (responseBody == null)
+                        return;
+
+                    try (BufferedReader reader = new BufferedReader(responseBody.charStream())) {
+                        String line;
+                        while ((line = reader.readLine()) != null) {
+                            if (line.startsWith("data: ")) {
+                                String data = line.substring(6).trim();
+                                if ("[DONE]".equals(data))
+                                    break;
+
+                                try {
+                                    JsonNode json = mapper.readTree(data);
+                                    JsonNode choices = json.path("choices");
+                                    if (choices.isArray() && !choices.isEmpty()) {
+                                        JsonNode delta = choices.get(0).path("delta");
+                                        String chunk = "";
+                                        if (delta.has("content")) {
+                                            chunk = delta.path("content").asText("");
+                                        } else if (delta.has("reasoning")) {
+                                            chunk = delta.path("reasoning").asText("");
+                                        }
+                                        if (!chunk.isEmpty()) {
+                                            chunkConsumer.accept(chunk);
+                                        }
+                                    }
+                                } catch (Exception ignored) {
+                                }
+                            }
+                        }
+                    }
+                }
+                // If streaming succeeded, return successfully
+                return;
+            } catch (Exception e) {
+                logger.warn("⚠️ Groq streaming with model {} failed: {} — trying next model...", model, e.getMessage());
+                lastException = e;
+            }
+        }
+
+        if (lastException instanceof IOException) {
+            throw (IOException) lastException;
+        }
+        throw new IOException("All Groq streaming models failed: "
+                + (lastException != null ? lastException.getMessage() : "unknown"));
     }
 }

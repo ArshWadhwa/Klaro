@@ -124,4 +124,22 @@ public class ProjectController {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
     }
+
+    @GetMapping("/{id}")
+    public ResponseEntity<?> getProjectById(
+            @PathVariable Long id,
+            @RequestHeader("Authorization") String authHeader) {
+        try {
+            if (authHeader != null && authHeader.startsWith("Bearer ")) {
+                String token = authHeader.substring(7);
+                String email = authService.getEmailFromToken(token);
+
+                ProjectResponse project = service.getProjectById(id, email);
+                return ResponseEntity.ok(project);
+            }
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Missing or invalid authorization header");
+        } catch (RuntimeException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new org.example.group.ErrorResponse(e.getMessage()));
+        }
+    }
 }

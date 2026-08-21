@@ -28,7 +28,6 @@ public class Document {
         @Column(nullable = false)
         private String publicId;
 
-        @Lob
         @Column(columnDefinition = "TEXT")
         private String aiSummary; // AI-generated summary
 

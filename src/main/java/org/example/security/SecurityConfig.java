@@ -45,6 +45,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/files/**").authenticated()
                         .requestMatchers("/ai/**").permitAll()
                         .requestMatchers("/health").permitAll()
+                        .requestMatchers("/ws/**").permitAll()
                         .requestMatchers("/documents/test-embedding").permitAll()
                         .anyRequest().authenticated())
                 .formLogin(form -> form.disable())
@@ -58,10 +59,13 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(Arrays.asList("http://localhost:8080", "http://localhost:3000",
-                "http://localhost:3001", "https://45d5-2405-201-5803-9887-ec33-f5d-bb3d-9d69.ngrok-free.app")); // Update
-                                                                                                                // frontend
-                                                                                                                // URL
+        configuration.setAllowedOriginPatterns(Arrays.asList(
+                "http://localhost:*",
+                "https://*.vercel.app",
+                "https://*.onrender.com",
+                "https://*.ngrok-free.app",
+                "*"
+        ));
         configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")); // Allow all
                                                                                                             // necessary
                                                                                                             // methods
