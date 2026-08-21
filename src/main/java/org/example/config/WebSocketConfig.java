@@ -47,4 +47,11 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         // Authenticate STOMP CONNECT frames with JWT
         registration.interceptors(authInterceptor);
     }
+
+    @Override
+    public void configureWebSocketTransport(org.springframework.web.socket.config.annotation.WebSocketTransportRegistration registration) {
+        registration.setMessageSizeLimit(512 * 1024); // 512KB
+        registration.setSendBufferSizeLimit(1024 * 1024); // 1MB buffer for rapid token streaming
+        registration.setSendTimeLimit(20000); // 20s send timeout
+    }
 }
