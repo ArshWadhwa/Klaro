@@ -32,13 +32,13 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {
+        // Raw native WebSocket endpoint (production — works on Render, Netlify, Vercel)
+        registry.addEndpoint("/ws-native")
+                .setAllowedOriginPatterns("*");
+
+        // SockJS fallback endpoint (local development / legacy browser support)
         registry.addEndpoint("/ws")
-                .setAllowedOriginPatterns(
-                        "http://localhost:3000",
-                        "http://localhost:3001",
-                        "http://localhost:8080",
-                        "https://*.ngrok-free.app",
-                        "https://*.onrender.com")
+                .setAllowedOriginPatterns("*")
                 .withSockJS();
     }
 

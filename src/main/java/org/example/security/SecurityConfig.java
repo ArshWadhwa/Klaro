@@ -46,6 +46,7 @@ public class SecurityConfig {
                         .requestMatchers("/ai/**").permitAll()
                         .requestMatchers("/health").permitAll()
                         .requestMatchers("/ws/**").permitAll()
+                        .requestMatchers("/ws-native/**").permitAll()
                         .requestMatchers("/documents/test-embedding").permitAll()
                         .anyRequest().authenticated())
                 .formLogin(form -> form.disable())
