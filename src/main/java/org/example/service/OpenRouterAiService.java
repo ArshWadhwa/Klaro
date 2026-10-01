@@ -41,16 +41,15 @@ public class OpenRouterAiService {
 
     // OpenRouter Free Models — tried in order, first working one wins
     private static final String[] OPENROUTER_MODELS = {
-            "stealth/ox-alpha",
+            "z-ai/glm-5.3-flash", // Replaced stealth/ox-alpha
             "nvidia/nemotron-3.5-lightning:free",
             "poolside/laguna-s-2.1:free",
-            "ling-flash:free",
-            "nvidia/nemotron-3-super-120b-a12b:free",
             "meta-llama/llama-3.3-70b-instruct:free",
-            "google/gemini-2.0-flash-exp:free",
+            "google/gemini-2.5-flash:free", // Updated from experimental
             "deepseek/deepseek-r1:free",
             "meta-llama/llama-3.1-8b-instruct:free",
-            "qwen/qwen-2.5-72b-instruct:free"
+            "qwen/qwen-2.5-72b-instruct:free",
+            "nvidia/nemotron-3-ultra:free" // Updated outdated preview
     };
 
     private final OkHttpClient client = new OkHttpClient.Builder()
@@ -230,7 +229,8 @@ public class OpenRouterAiService {
                 // If streaming succeeded, return successfully
                 return;
             } catch (Exception e) {
-                logger.warn("⚠️ OpenRouter streaming with model {} failed: {} — trying next model...", model, e.getMessage());
+                logger.warn("⚠️ OpenRouter streaming with model {} failed: {} — trying next model...", model,
+                        e.getMessage());
                 lastException = e;
             }
         }
