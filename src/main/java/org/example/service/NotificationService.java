@@ -69,4 +69,17 @@ public class NotificationService {
         notification.setRead(true);
         notificationRepository.save(notification);
     }
+
+    /**
+     * Mark a notification as read only if it belongs to the requesting user.
+     */
+    public void markAsReadForUser(Long id, String userEmail) {
+        Notification notification = notificationRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Notification not found"));
+        if (!notification.getRecipient().equals(userEmail)) {
+            throw new RuntimeException("You don't have permission to mark this notification as read");
+        }
+        notification.setRead(true);
+        notificationRepository.save(notification);
+    }
 }

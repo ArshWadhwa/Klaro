@@ -43,11 +43,11 @@ public class SecurityConfig {
                         .requestMatchers("/comments/**").authenticated()
                         .requestMatchers("/notifications/**").authenticated()
                         .requestMatchers("/api/files/**").authenticated()
-                        .requestMatchers("/ai/**").permitAll()
+                        .requestMatchers("/ai/**").authenticated()
+                        .requestMatchers("/documents/**").authenticated()
                         .requestMatchers("/health").permitAll()
                         .requestMatchers("/ws/**").permitAll()
                         .requestMatchers("/ws-native/**").permitAll()
-                        .requestMatchers("/documents/test-embedding").permitAll()
                         .anyRequest().authenticated())
                 .formLogin(form -> form.disable())
                 .httpBasic(httpBasic -> httpBasic.disable())
@@ -63,18 +63,16 @@ public class SecurityConfig {
         configuration.setAllowedOriginPatterns(Arrays.asList(
                 "http://localhost:*",
                 "https://*.vercel.app",
+                "https://*.netlify.app",
                 "https://*.onrender.com",
-                "https://*.ngrok-free.app",
-                "*"
+                "https://*.ngrok-free.app"
         ));
-        configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")); // Allow all
-                                                                                                            // necessary
-                                                                                                            // methods
+        configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(Arrays.asList("Authorization", "Content-Type", "X-Organization-Id",
-                "X-Requested-With", "Accept", "Origin")); // Allow required headers
-        configuration.setAllowCredentials(true); // Enable credentials
+                "X-Requested-With", "Accept", "Origin"));
+        configuration.setAllowCredentials(true);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
-        source.registerCorsConfiguration("/**", configuration); // Apply CORS to all endpoints
+        source.registerCorsConfiguration("/**", configuration);
         return source;
     }
 

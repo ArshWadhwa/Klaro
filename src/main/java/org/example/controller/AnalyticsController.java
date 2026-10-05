@@ -29,10 +29,10 @@ public class AnalyticsController {
         try {
             if (authHeader != null && authHeader.startsWith("Bearer ")) {
                 String token = authHeader.substring(7);
-                authService.getEmailFromToken(token);
-                
-                // Get dashboard analytics
-                DashboardAnalytics analytics = analyticsService.getDashboardAnalytics();
+                String email = authService.getEmailFromToken(token);
+
+                // Analytics are scoped to the user (admins see global, others see their data)
+                DashboardAnalytics analytics = analyticsService.getDashboardAnalytics(email);
                 return ResponseEntity.ok(analytics);
             }
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)

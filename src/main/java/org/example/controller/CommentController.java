@@ -13,22 +13,15 @@ import org.example.service.IssueService;
 import lombok.RequiredArgsConstructor;
 import org.example.entity.User;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
 import java.util.List;
 
 @RestController
-@CrossOrigin(origins = {
-        "http://localhost:3001",
-        "https://1e27-2405-201-5803-9887-f09f-e037-ca69-f5e6.ngrok-free.app"
-})
-
 @RequiredArgsConstructor
-
 @RequestMapping("/comments")
 public class CommentController {
 
@@ -37,37 +30,74 @@ public class CommentController {
     @Autowired private CommentRepository commentRepository;
     @Autowired private IssueRepository issueRepository;
     @Autowired private UserRepository userRepository;
+    @Autowired private AuthService authService;
 
 
     @PostMapping("/issue/{issueId}")
-    public CommentResponse addComment(@PathVariable Long issueId, @RequestBody CreateCommentRequest request,
-                                       @AuthenticationPrincipal Object principal){
-        Issue issue= issueRepository.findById(issueId)
-                .orElseThrow(() -> new RuntimeException("Issue not found"));
+    public ResponseEntity<?> addComment(
+            @PathVariable Long issueId,
+            @RequestBody CreateCommentRequest request,
+            @RequestHeader("Authorization") String authHeader) {
+        try {
+            if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Missing or invalid authorization header");
+            }
+            String token = authHeader.substring(7);
+            String email = authService.getEmailFromToken(token);
 
-        // Get user from email (principal is String email now)
-        String email = principal.toString();
-        User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("User not found"));
+            Issue issue = issueRepository.findById(issueId)
+                    .orElseThrow(() -> new RuntimeException("Issue not found"));
 
-        Comment comment=new Comment();
-        comment.setContent(request.getContent());
-        comment.setIssue(issue);
-        comment.setId(issueId);
-        comment.setAuthor(user);
-        comment.setCreatedAt(LocalDateTime.now());
+            // Authorization: only project members or admins can comment
+            boolean hasAccess = authService.isAdmin(token)
+                    || issueService.canUserCreateIssueInProject(email, issue.getProject().getId());
+            if (!hasAccess) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body("You don't have permission to comment on this issue");
+            }
 
-        return commentService.toResponse(commentRepository.save(comment));
+            User user = userRepository.findByEmail(email)
+                    .orElseThrow(() -> new RuntimeException("User not found"));
 
+            Comment comment = new Comment();
+            comment.setContent(request.getContent());
+            comment.setIssue(issue);
+            comment.setAuthor(user);
+            comment.setCreatedAt(LocalDateTime.now());
 
-
+            return ResponseEntity.ok(commentService.toResponse(commentRepository.save(comment)));
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
     }
-@GetMapping("/issue/{issueId}")
-    public List<CommentResponse> getResponse(@PathVariable Long issueId){
-        return commentRepository.findByIssueId(issueId)
-                .stream()
-                .map(commentService::toResponse)
-                .toList();
-}
 
+    @GetMapping("/issue/{issueId}")
+    public ResponseEntity<?> getResponse(
+            @PathVariable Long issueId,
+            @RequestHeader("Authorization") String authHeader) {
+        try {
+            if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Missing or invalid authorization header");
+            }
+            String token = authHeader.substring(7);
+            String email = authService.getEmailFromToken(token);
+
+            Issue issue = issueRepository.findById(issueId)
+                    .orElseThrow(() -> new RuntimeException("Issue not found"));
+
+            // Authorization: only project members or admins can see comments
+            boolean hasAccess = authService.isAdmin(token)
+                    || issueService.canUserCreateIssueInProject(email, issue.getProject().getId());
+            if (!hasAccess) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body("You don't have access to this issue's comments");
+            }
+
+            List<CommentResponse> comments = commentRepository.findByIssueId(issueId)
+                    .stream().map(commentService::toResponse).toList();
+            return ResponseEntity.ok(comments);
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
 }

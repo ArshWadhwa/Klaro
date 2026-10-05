@@ -87,20 +87,15 @@ public class GroupService {
         Group groupWithMembers = groupRepository.findByIdWithMembers(savedGroup.getId())
                 .orElseThrow(() -> new RuntimeException("Group not found"));
 
-
-        // ✅ FORCE INITIALIZE
+        // Force initialize members collection
         Hibernate.initialize(groupWithMembers.getMembers());
-
-        System.out.println("🔍 DEBUG - Created group members: " + groupWithMembers.getMembers().size());
 
         return toGroupResponse(groupWithMembers);
     }
 
 
     public List<String> getGroupMemberEmails(Long groupId) {
-        // ✅ Direct SQL query - sirf emails chahiye
         List<String> emails = groupRepository.findMemberEmailsByGroupId(groupId);
-        System.out.println("✅ Fetched " + emails.size() + " member emails for group " + groupId);
         return emails;
     }
 
@@ -304,13 +299,8 @@ public class GroupService {
         Group group = groupRepository.findByIdWithMembers(groupId)
                 .orElseThrow(() -> new RuntimeException("Group not found"));
 
-
-        // ✅ FORCE INITIALIZE members collection
-        Hibernate.initialize(group.getMembers()); // This triggers Hibernate to load the collection
-
-        System.out.println("🔍 DEBUG - Group ID: " + group.getId());
-        System.out.println("📊 DEBUG - Members size: " + group.getMembers().size());
-        System.out.println("👥 DEBUG - Members: " + group.getMembers());
+        // Force initialize members collection
+        Hibernate.initialize(group.getMembers());
 
         return toGroupResponse(group, currentUserEmail);
     }

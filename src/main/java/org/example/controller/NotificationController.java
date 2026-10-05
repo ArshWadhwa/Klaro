@@ -63,10 +63,22 @@ public class NotificationController {
     }
 
     @PostMapping("/{id}/read")
-    public ResponseEntity<?> markAsRead(@PathVariable Long id) {
-        notificationService.markAsRead(id);
+    public ResponseEntity<?> markAsRead(
+            @PathVariable Long id,
+            @RequestHeader("Authorization") String authHeader) {
+        try {
+            if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Missing or invalid authorization header");
+            }
+            String token = authHeader.substring(7);
+            String email = authService.getEmailFromToken(token);
 
-        return ResponseEntity.ok("Marked as read");
+            // Authorization: user can only mark their own notifications as read
+            notificationService.markAsReadForUser(id, email);
+            return ResponseEntity.ok("Marked as read");
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
     }
 
 }

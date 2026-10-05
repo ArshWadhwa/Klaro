@@ -4,6 +4,7 @@ import org.example.group.ChatRequest;
 import org.example.group.ChatMessageResponse;
 import org.example.group.DocumentResponse;
 import org.example.group.MessageResponse;
+import org.example.entity.Role;
 import org.example.repository.DocumentRepository;
 import org.example.repository.UserRepository;
 import org.example.service.AuthService;
@@ -92,6 +93,20 @@ public class DocumentController {
             String token = authHeader.substring(7);
             String userEmail = authService.getEmailFromToken(token);
 
+            org.example.entity.Document doc = documentRepository.findById(documentId)
+                    .orElseThrow(() -> new RuntimeException("Document not found"));
+
+            // Authorization: only uploader or admin can reprocess
+            boolean isAdmin = userRepository.findByEmail(userEmail)
+                    .map(u -> u.getRole() == Role.ROLE_ADMIN)
+                    .orElse(false);
+            boolean isUploader = doc.getUploadedBy() != null
+                    && doc.getUploadedBy().getEmail().equals(userEmail);
+            if (!isUploader && !isAdmin) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body(new org.example.group.ErrorResponse("Access denied"));
+            }
+
             documentService.reprocessDocument(documentId, userEmail);
 
             return ResponseEntity.ok(
@@ -118,16 +133,28 @@ public class DocumentController {
     ) {
         try {
             String token = authHeader.substring(7);
-            authService.getEmailFromToken(token); // validation only
+            String userEmail = authService.getEmailFromToken(token);
+            boolean isAdmin = userRepository.findByEmail(userEmail)
+                    .map(u -> u.getRole() == Role.ROLE_ADMIN)
+                    .orElse(false);
 
             return documentRepository.findById(documentId)
-                    .map(document -> ResponseEntity.ok(
-                            Map.of(
-                                    "documentId", documentId,
-                                    "status", document.getProcessingStatus(),
-                                    "fileName", document.getFileName()
-                            )
-                    ))
+                    .map(document -> {
+                        // Authorization: must be uploader or admin
+                        boolean isUploader = document.getUploadedBy() != null
+                                && document.getUploadedBy().getEmail().equals(userEmail);
+                        if (!isUploader && !isAdmin) {
+                            return ResponseEntity.status(org.springframework.http.HttpStatus.FORBIDDEN)
+                                    .<Object>body(new org.example.group.ErrorResponse("Access denied"));
+                        }
+                        return ResponseEntity.<Object>ok(
+                                Map.of(
+                                        "documentId", documentId,
+                                        "status", document.getProcessingStatus(),
+                                        "fileName", document.getFileName()
+                                )
+                        );
+                    })
                     .orElseThrow(() -> new RuntimeException("Document not found"));
 
         } catch (Exception e) {
@@ -267,14 +294,29 @@ public class DocumentController {
     }
 
     /**
-     * 🧪 Test HuggingFace API connection
+     * 🧪 Test HuggingFace API connection — ADMIN ONLY
      */
     @GetMapping("/test-embedding")
-    public ResponseEntity<?> testEmbedding() {
+    public ResponseEntity<?> testEmbedding(
+            @RequestHeader(value = "Authorization", required = false) String authHeader) {
         try {
+            // Require authentication and admin role
+            if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                        .body(new org.example.group.ErrorResponse("Authentication required"));
+            }
+            String token = authHeader.substring(7);
+            String email = authService.getEmailFromToken(token);
+            org.example.entity.User user = userRepository.findByEmail(email)
+                    .orElseThrow(() -> new RuntimeException("User not found"));
+            if (user.getRole() != org.example.entity.Role.ROLE_ADMIN) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body(new org.example.group.ErrorResponse("Admin access required"));
+            }
+
             logger.info("🧪 Testing HuggingFace API...");
             float[] embedding = embeddingService.getEmbedding("test connection");
-            
+
             return ResponseEntity.ok(Map.of(
                 "status", "SUCCESS",
                 "message", "HuggingFace API is working!",
