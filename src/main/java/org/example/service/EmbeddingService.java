@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit;
  * Cloud embedding service using Hugging Face Inference API.
  *
  * Model:
- * sentence-transformers/all-mpnet-base-v2 (768 dimensions)
+ * mixedbread-ai/mxbai-embed-large-v1 (1024-d natively, truncated to 768-d)
  */
 @Service
 public class EmbeddingService {

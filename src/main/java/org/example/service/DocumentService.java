@@ -6,6 +6,7 @@ import org.example.entity.Document;
 import org.example.entity.User;
 import org.example.group.ChatMessageResponse;
 import org.example.group.DocumentResponse;
+import org.example.group.StudyMode;
 import org.example.repository.ChatMessageRepository;
 import org.example.repository.DocumentChunkRepository;
 import org.example.repository.DocumentRepository;
@@ -22,8 +23,10 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.scheduling.annotation.Async;
 import java.io.IOException;
 import java.time.LocalDateTime;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 @Service
@@ -55,6 +58,9 @@ public class DocumentService {
 
     @Autowired
     private RAGService ragService;
+
+    @Autowired
+    private WebSearchService webSearchService;
 
     @Autowired
     private ProjectRepository projectRepository;
@@ -369,6 +375,10 @@ public class DocumentService {
      * Send message - handles both normal chat and AI chat
      */
     public ChatMessageResponse sendMessage(Long documentId, String userMessage, boolean aiMode, String userEmail) {
+        return sendMessage(documentId, userMessage, aiMode, StudyMode.STRICT_NOTES, userEmail);
+    }
+
+    public ChatMessageResponse sendMessage(Long documentId, String userMessage, boolean aiMode, StudyMode studyMode, String userEmail) {
         // 1. Get document
         Document document = documentRepository.findById(documentId)
                 .orElseThrow(() -> new RuntimeException("Document not found"));
@@ -409,8 +419,22 @@ public class DocumentService {
                         savedAi.getCreatedAt());
             }
 
-            // 🎯 RAG: Retrieve only relevant chunks instead of full document
-            String relevantContext = ragService.getRelevantContext(documentId, userMessage);
+            // 🎯 RAG + optional Web Search in parallel
+            StudyMode mode = studyMode != null ? studyMode : StudyMode.STRICT_NOTES;
+            CompletableFuture<String> ragFuture = (mode != StudyMode.WEB_ONLY)
+                    ? CompletableFuture.supplyAsync(() -> ragService.getRelevantContext(documentId, userMessage))
+                            .exceptionally(ex -> null)
+                    : CompletableFuture.completedFuture(null);
+
+            CompletableFuture<List<WebSearchService.SearchResult>> webFuture =
+                    (mode == StudyMode.NOTES_AND_WEB || mode == StudyMode.WEB_ONLY)
+                            ? CompletableFuture.supplyAsync(() -> webSearchService.search(userMessage))
+                                    .exceptionally(ex -> Collections.emptyList())
+                            : CompletableFuture.completedFuture(Collections.emptyList());
+
+            CompletableFuture.allOf(ragFuture, webFuture).join();
+            String relevantContext = ragFuture.join();
+            List<WebSearchService.SearchResult> webResults = webFuture.join();
             QueryIntent intent = ragService.detectIntent(userMessage);
 
             // Build context
@@ -438,7 +462,7 @@ public class DocumentService {
                 contextBuilder.append(relevantContext);
                 contextBuilder.append("\n=== END EXCERPTS ===\n\n");
                 logger.info("📚 Using RAG context ({} chars) for document {}", relevantContext.length(), documentId);
-            } else {
+            } else if (mode != StudyMode.WEB_ONLY) {
                 // ⚠️ No chunks yet — use up to 20000 chars of full text as fallback
                 String fullText = document.getExtractedText();
                 String truncated = fullText.length() > 20000
@@ -448,6 +472,13 @@ public class DocumentService {
                 contextBuilder.append(truncated);
                 contextBuilder.append("\n=== END CONTENT ===\n\n");
                 logger.warn("⚠️ No RAG chunks for document {} — using up-to-20000 char fallback", documentId);
+            }
+
+            String formattedWeb = webSearchService.formatForPrompt(webResults);
+            if (!formattedWeb.isBlank()) {
+                contextBuilder.append("=== WEB SEARCH RESULTS ===\n");
+                contextBuilder.append(formattedWeb);
+                contextBuilder.append("\n=== END WEB RESULTS ===\n\n");
             }
 
             // Add recent conversation history (last 8 messages for better continuity)
@@ -468,6 +499,11 @@ public class DocumentService {
             String aiResponse;
             try {
                 String systemPrompt = getSystemPromptForIntent(intent);
+                if (mode == StudyMode.NOTES_AND_WEB) {
+                    systemPrompt += "\nYou also have === WEB SEARCH RESULTS ===. Combine them with the notes, citing [Page X] for notes and [Web N] (with URL) for web sources.";
+                } else if (mode == StudyMode.WEB_ONLY) {
+                    systemPrompt = "You are Klaro AI, a study assistant. Answer using the provided === WEB SEARCH RESULTS === and cite [Web N] with source URLs.";
+                }
                 org.example.group.AIResponse response = openRouterAiService.generateContent(contextBuilder.toString(),
                         systemPrompt);
                 aiResponse = response.getAiSuggestion();

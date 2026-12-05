@@ -15,4 +15,12 @@ public class ChatRequest {
     @JsonProperty("aiMode")
     @JsonAlias({"isAiMode", "ai_mode"})
     private boolean aiMode;
+
+    @JsonProperty("studyMode")
+    @JsonAlias({"study_mode", "mode"})
+    private String studyMode;
+
+    @JsonProperty("webSearch")
+    @JsonAlias({"web_search"})
+    private boolean webSearch;
 }

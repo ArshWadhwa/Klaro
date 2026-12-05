@@ -4,6 +4,7 @@ import org.example.group.ChatRequest;
 import org.example.group.ChatMessageResponse;
 import org.example.group.DocumentResponse;
 import org.example.group.MessageResponse;
+import org.example.group.StudyMode;
 import org.example.entity.Role;
 import org.example.repository.DocumentRepository;
 import org.example.repository.UserRepository;
@@ -262,6 +263,7 @@ public class DocumentController {
                             documentId,
                             request.getMessage(),
                             request.isAiMode(),
+                            StudyMode.fromRequest(request.getStudyMode(), request.isWebSearch()),
                             userEmail
                     );
 

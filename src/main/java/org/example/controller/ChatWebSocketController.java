@@ -5,11 +5,13 @@ import org.example.entity.ChatMessage;
 import org.example.entity.Document;
 import org.example.entity.User;
 import org.example.group.ChatRequest;
+import org.example.group.StudyMode;
 import org.example.repository.ChatMessageRepository;
 import org.example.repository.DocumentRepository;
 import org.example.repository.UserRepository;
 import org.example.service.OpenRouterAiService;
 import org.example.service.RAGService;
+import org.example.service.WebSearchService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
@@ -20,6 +22,7 @@ import org.springframework.stereotype.Controller;
 
 import java.security.Principal;
 import java.time.LocalDateTime;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
@@ -34,6 +37,7 @@ public class ChatWebSocketController {
     private final ChatMessageRepository chatMessageRepository;
     private final RAGService ragService;
     private final OpenRouterAiService openRouterAiService;
+    private final WebSearchService webSearchService;
 
     public ChatWebSocketController(
             SimpMessagingTemplate messagingTemplate,
@@ -41,7 +45,8 @@ public class ChatWebSocketController {
             UserRepository userRepository,
             ChatMessageRepository chatMessageRepository,
             RAGService ragService,
-            OpenRouterAiService openRouterAiService
+            OpenRouterAiService openRouterAiService,
+            WebSearchService webSearchService
     ) {
         this.messagingTemplate = messagingTemplate;
         this.documentRepository = documentRepository;
@@ -49,6 +54,7 @@ public class ChatWebSocketController {
         this.chatMessageRepository = chatMessageRepository;
         this.ragService = ragService;
         this.openRouterAiService = openRouterAiService;
+        this.webSearchService = webSearchService;
     }
 
     /**
@@ -103,8 +109,9 @@ public class ChatWebSocketController {
 
             // 3. If AI mode is enabled, stream AI response asynchronously in background
             if (request.isAiMode()) {
+                StudyMode mode = StudyMode.fromRequest(request.getStudyMode(), request.isWebSearch());
                 CompletableFuture.runAsync(
-                        () -> streamAiResponse(documentId, request.getMessage(), topicDestination));
+                        () -> streamAiResponse(documentId, request.getMessage(), topicDestination, mode));
             }
         } catch (Exception e) {
             logger.error("❌ Error handling WebSocket chat message: ", e);
@@ -121,9 +128,9 @@ public class ChatWebSocketController {
         }
     }
 
-    private void streamAiResponse(Long documentId, String query, String destination) {
+    private void streamAiResponse(Long documentId, String query, String destination, StudyMode mode) {
         try {
-            logger.info("🤖 Starting High-IQ AI streaming for document [{}]...", documentId);
+            logger.info("🤖 Starting AI streaming for document [{}] in mode [{}]...", documentId, mode);
 
             // 0. Immediately broadcast TYPING state so frontend shows "AI is thinking..."
             messagingTemplate.convertAndSend(destination, new WsChatMessage(
@@ -140,8 +147,26 @@ public class ChatWebSocketController {
             Document document = documentRepository.findById(documentId)
                     .orElseThrow(() -> new RuntimeException("Document not found: " + documentId));
 
-            // 1. Retrieve RAG vector chunks
-            String relevantContext = ragService.getRelevantContext(documentId, query);
+            // 1. Run RAG retrieval and Web Search in parallel depending on StudyMode
+            CompletableFuture<String> ragFuture = (mode != StudyMode.WEB_ONLY)
+                    ? CompletableFuture.supplyAsync(() -> ragService.getRelevantContext(documentId, query))
+                            .exceptionally(ex -> {
+                                logger.warn("RAG lookup failed for doc {}: {}", documentId, ex.getMessage());
+                                return null;
+                            })
+                    : CompletableFuture.completedFuture(null);
+
+            CompletableFuture<List<WebSearchService.SearchResult>> webFuture = (mode == StudyMode.NOTES_AND_WEB || mode == StudyMode.WEB_ONLY)
+                    ? CompletableFuture.supplyAsync(() -> webSearchService.search(query))
+                            .exceptionally(ex -> {
+                                logger.warn("Web search failed for query '{}': {}", query, ex.getMessage());
+                                return Collections.emptyList();
+                            })
+                    : CompletableFuture.completedFuture(Collections.emptyList());
+
+            CompletableFuture.allOf(ragFuture, webFuture).join();
+            String relevantContext = ragFuture.join();
+            List<WebSearchService.SearchResult> webResults = webFuture.join();
 
             // 2. Build Rich Document & Context Prompt
             StringBuilder promptBuilder = new StringBuilder();
@@ -152,7 +177,7 @@ public class ChatWebSocketController {
             }
             promptBuilder.append("=== END METADATA ===\n\n");
 
-            if (document.getAiSummary() != null && !document.getAiSummary().isBlank()) {
+            if (mode != StudyMode.WEB_ONLY && document.getAiSummary() != null && !document.getAiSummary().isBlank()) {
                 promptBuilder.append("=== DOCUMENT SUMMARY ===\n")
                         .append(document.getAiSummary())
                         .append("\n=== END SUMMARY ===\n\n");
@@ -162,12 +187,19 @@ public class ChatWebSocketController {
                 promptBuilder.append("=== RELEVANT DOCUMENT EXCERPTS ===\n")
                         .append(relevantContext)
                         .append("\n=== END EXCERPTS ===\n\n");
-            } else if (document.getExtractedText() != null && !document.getExtractedText().isBlank()) {
+            } else if (mode != StudyMode.WEB_ONLY && document.getExtractedText() != null && !document.getExtractedText().isBlank()) {
                 String fullText = document.getExtractedText();
                 String excerpt = fullText.length() > 15000 ? fullText.substring(0, 15000) : fullText;
                 promptBuilder.append("=== DOCUMENT EXCERPTS ===\n")
                         .append(excerpt)
                         .append("\n=== END EXCERPTS ===\n\n");
+            }
+
+            String formattedWeb = webSearchService.formatForPrompt(webResults);
+            if (!formattedWeb.isBlank()) {
+                promptBuilder.append("=== WEB SEARCH RESULTS ===\n")
+                        .append(formattedWeb)
+                        .append("\n=== END WEB RESULTS ===\n\n");
             }
 
             // 3. Multi-Turn Conversation History (last 8 messages for full context awareness)
@@ -184,14 +216,7 @@ public class ChatWebSocketController {
 
             promptBuilder.append("Current User Question: ").append(query);
 
-            String systemPrompt = """
-                You are Klaro AI, an intelligent, articulate document analysis expert.
-                Guidelines:
-                1. Answer the user's question directly, thoroughly, and professionally based on the provided document excerpts and conversation history.
-                2. Use clean Markdown formatting with bold key terms, clear headings, bullet points, or tables where appropriate.
-                3. If the user asks a follow-up (e.g. "for question 1", "why is that?"), use the conversation history to understand what they are referring to.
-                4. Do NOT output internal monologues, tool-calling tokens, or meta-commentary. Jump straight to the helpful answer.
-                """;
+            String systemPrompt = buildSystemPrompt(mode);
 
             StringBuilder fullResponse = new StringBuilder();
 
@@ -254,5 +279,35 @@ public class ChatWebSocketController {
                     "ERROR",
                     LocalDateTime.now()));
         }
+    }
+
+    private String buildSystemPrompt(StudyMode mode) {
+        return switch (mode) {
+            case NOTES_AND_WEB -> """
+                You are Klaro AI, a study assistant for student groups.
+                Guidelines:
+                1. Combine the student's uploaded notes and the live web search results to give a clear, accurate answer.
+                2. Cite every claim explicitly: use [Page X] for facts from the uploaded notes and [Web N] (with the source URL at the end under a Sources section) for facts from the web.
+                3. If the notes and web results differ or one adds extra context, mention it clearly.
+                4. Use clean Markdown with headings, bullet points, or tables where helpful.
+                5. Do NOT output internal monologues or meta-commentary.
+                """;
+            case WEB_ONLY -> """
+                You are Klaro AI, a study assistant for student groups.
+                Guidelines:
+                1. Answer using the provided web search results and conversation history.
+                2. Cite sources inline using [Web N] and list the URLs in a short Sources section at the end.
+                3. Use clean Markdown formatting. Do NOT output internal monologues or meta-commentary.
+                """;
+            case STRICT_NOTES -> """
+                You are Klaro AI, a strict study assistant for student groups.
+                Guidelines:
+                1. Answer ONLY from the provided document excerpts and conversation history. Do not invent facts or pull outside knowledge.
+                2. Cite page numbers like [Page X] for facts taken from the notes.
+                3. If the answer is not in the uploaded notes, clearly state: "This isn't covered in your uploaded notes."
+                4. Use clean Markdown formatting with bold key terms, bullet points, or tables where appropriate.
+                5. Do NOT output internal monologues or meta-commentary.
+                """;
+        };
     }
 }
