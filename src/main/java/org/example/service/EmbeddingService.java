@@ -16,25 +16,42 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Embedding service using Google Gemini (gemini-embedding-001, 768-d)
- * with automatic fallback to HuggingFace (mxbai-embed-large-v1) if Gemini key is not set.
+ * Embedding service producing 768-d vectors.
+ * Provider order:
+ * 1. Google Gemini (gemini-embedding-001)
+ * 2. OpenRouter free embeddings (nvidia/nemotron-3.5-embed-1b:free -> 8b:free)
+ * 3. HuggingFace fallback (mxbai-embed-large-v1)
  */
 @Service
 public class EmbeddingService {
 
     private static final Logger logger = LoggerFactory.getLogger(EmbeddingService.class);
 
-    
     private static final int VECTOR_DIMS = 768;
     private static final String GEMINI_EMBED_URL =
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent";
     private static final String GEMINI_BATCH_URL =
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:batchEmbedContents";
+    private static final String OPENROUTER_EMBED_URL =
+            "https://openrouter.ai/api/v1/embeddings";
+    private static final String[] OPENROUTER_EMBED_MODELS = {
+            "nvidia/nemotron-3.5-embed-1b:free",
+            "nvidia/nemotron-3.5-embed-8b:free"
+    };
     private static final String HF_API_URL =
             "https://router.huggingface.co/hf-inference/models/mixedbread-ai/mxbai-embed-large-v1";
 
     @Value("${gemini.api.key:}")
     private String geminiApiKey;
+
+    @Value("${openrouter.api.key:}")
+    private String openRouterApiKey;
+
+    @Value("${openrouter.site.url:https://klaro.app}")
+    private String siteUrl;
+
+    @Value("${openrouter.site.name:Klaro}")
+    private String siteName;
 
     @Value("${huggingface.api.key:}")
     private String hfApiKey;
@@ -52,17 +69,20 @@ public class EmbeddingService {
                 && !geminiApiKey.contains("your_gemini_api_key");
     }
 
+    private boolean isOpenRouterConfigured() {
+        return openRouterApiKey != null && !openRouterApiKey.isBlank();
+    }
+
     /**
      * Warm up embedding provider at startup.
      */
     public void warmupModel() {
-        String provider = isGeminiConfigured() ? "Google Gemini (gemini-embedding-001)" : "HuggingFace";
-        logger.info("🔥 Warming up {} embedding model...", provider);
+        logger.info("🔥 Warming up embedding service (768-d)...");
         try {
             float[] embedding = getEmbedding("warmup");
-            logger.info("✅ {} embedding model ready! Dimensions: {}", provider, embedding.length);
+            logger.info("✅ Embedding service ready! Dimensions: {}", embedding.length);
         } catch (Exception e) {
-            logger.error("❌ Failed to warmup {} embedding model", provider, e);
+            logger.error("❌ Failed to warmup embedding service", e);
         }
     }
 
@@ -74,7 +94,17 @@ public class EmbeddingService {
             try {
                 return getGeminiEmbedding(text);
             } catch (Exception e) {
-                logger.warn("⚠️ Gemini embedding failed ({}), falling back to HuggingFace...", e.getMessage());
+                logger.warn("⚠️ Gemini embedding failed ({}), trying OpenRouter...", e.getMessage());
+            }
+        }
+        if (isOpenRouterConfigured()) {
+            try {
+                List<float[]> res = getOpenRouterEmbeddings(List.of(text));
+                if (!res.isEmpty()) {
+                    return res.get(0);
+                }
+            } catch (Exception e) {
+                logger.warn("⚠️ OpenRouter embedding failed ({}), falling back to HuggingFace...", e.getMessage());
             }
         }
         return getHuggingFaceEmbedding(text);
@@ -91,10 +121,62 @@ public class EmbeddingService {
             try {
                 return getGeminiEmbeddingsBatch(texts);
             } catch (Exception e) {
-                logger.warn("⚠️ Gemini batch embedding failed ({}), falling back to HuggingFace...", e.getMessage());
+                logger.warn("⚠️ Gemini batch embedding failed ({}), trying OpenRouter...", e.getMessage());
+            }
+        }
+        if (isOpenRouterConfigured()) {
+            try {
+                return getOpenRouterEmbeddings(texts);
+            } catch (Exception e) {
+                logger.warn("⚠️ OpenRouter batch embedding failed ({}), falling back to HuggingFace...", e.getMessage());
             }
         }
         return getHuggingFaceEmbeddingsBatch(texts);
+    }
+
+    private List<float[]> getOpenRouterEmbeddings(List<String> texts) throws IOException {
+        IOException lastError = null;
+        for (String model : OPENROUTER_EMBED_MODELS) {
+            try {
+                ObjectNode bodyJson = mapper.createObjectNode();
+                bodyJson.put("model", model);
+                bodyJson.put("dimensions", VECTOR_DIMS);
+                ArrayNode inputArray = bodyJson.putArray("input");
+                for (String t : texts) {
+                    inputArray.add(t);
+                }
+
+                Request request = new Request.Builder()
+                        .url(OPENROUTER_EMBED_URL)
+                        .addHeader("Authorization", "Bearer " + openRouterApiKey.trim())
+                        .addHeader("HTTP-Referer", siteUrl)
+                        .addHeader("X-Title", siteName)
+                        .post(RequestBody.create(
+                                mapper.writeValueAsString(bodyJson),
+                                MediaType.get("application/json; charset=utf-8")))
+                        .build();
+
+                try (Response response = client.newCall(request).execute()) {
+                    String responseBody = response.body() != null ? response.body().string() : "";
+                    if (!response.isSuccessful()) {
+                        throw new IOException("OpenRouter embed [" + model + "] HTTP " + response.code() + ": " + responseBody);
+                    }
+                    JsonNode data = mapper.readTree(responseBody).path("data");
+                    if (!data.isArray() || data.isEmpty()) {
+                        throw new IOException("Empty data from OpenRouter embed [" + model + "]: " + responseBody);
+                    }
+                    List<float[]> results = new ArrayList<>(data.size());
+                    for (JsonNode item : data) {
+                        results.add(parseVector(item.path("embedding")));
+                    }
+                    logger.debug("✅ Generated {} embeddings via OpenRouter [{}] (768-d)", results.size(), model);
+                    return results;
+                }
+            } catch (IOException e) {
+                lastError = e;
+            }
+        }
+        throw lastError != null ? lastError : new IOException("All OpenRouter embedding models failed");
     }
 
     private float[] getGeminiEmbedding(String text) throws IOException {
