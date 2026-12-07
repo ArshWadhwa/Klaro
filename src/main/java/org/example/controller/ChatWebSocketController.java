@@ -3,11 +3,13 @@ package org.example.controller;
 import org.example.dto.WsChatMessage;
 import org.example.entity.ChatMessage;
 import org.example.entity.Document;
+import org.example.entity.Role;
 import org.example.entity.User;
 import org.example.group.ChatRequest;
 import org.example.group.StudyMode;
 import org.example.repository.ChatMessageRepository;
 import org.example.repository.DocumentRepository;
+import org.example.repository.ProjectRepository;
 import org.example.repository.UserRepository;
 import org.example.service.OpenRouterAiService;
 import org.example.service.RAGService;
@@ -33,6 +35,7 @@ public class ChatWebSocketController {
 
     private final SimpMessagingTemplate messagingTemplate;
     private final DocumentRepository documentRepository;
+    private final ProjectRepository projectRepository;
     private final UserRepository userRepository;
     private final ChatMessageRepository chatMessageRepository;
     private final RAGService ragService;
@@ -42,6 +45,7 @@ public class ChatWebSocketController {
     public ChatWebSocketController(
             SimpMessagingTemplate messagingTemplate,
             DocumentRepository documentRepository,
+            ProjectRepository projectRepository,
             UserRepository userRepository,
             ChatMessageRepository chatMessageRepository,
             RAGService ragService,
@@ -50,6 +54,7 @@ public class ChatWebSocketController {
     ) {
         this.messagingTemplate = messagingTemplate;
         this.documentRepository = documentRepository;
+        this.projectRepository = projectRepository;
         this.userRepository = userRepository;
         this.chatMessageRepository = chatMessageRepository;
         this.ragService = ragService;
@@ -81,6 +86,15 @@ public class ChatWebSocketController {
 
             User user = userRepository.findByEmail(userEmail)
                     .orElseThrow(() -> new RuntimeException("User not found: " + userEmail));
+
+            boolean hasAccess = user.getRole() == Role.ROLE_ADMIN
+                    || (document.getUploadedBy() != null && document.getUploadedBy().getId().equals(user.getId()))
+                    || (document.getProject() != null
+                            && projectRepository.userHasAccessToProject(document.getProject().getId(), user.getId()));
+            if (!hasAccess) {
+                logger.warn("Unauthorized WebSocket message rejected for user [{}] on document [{}]", userEmail, documentId);
+                return;
+            }
 
             // 1. Save user message to PostgreSQL
             ChatMessage userMessage = new ChatMessage();

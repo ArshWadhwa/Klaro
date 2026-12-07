@@ -10,13 +10,23 @@ import org.example.group.RefreshTokenRequest;
 import org.example.group.TokenRefreshResponse;
 import org.example.security.JwtUtil;
 import org.example.repository.UserRepository;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.web.bind.annotation.RequestBody;
+
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 @Service
 @Transactional
@@ -33,6 +43,16 @@ public class AuthService {
 
     @Autowired
     private RefreshTokenService refreshTokenService;
+
+    @Value("${google.client.id:}")
+    private String googleClientId;
+
+    private final OkHttpClient httpClient = new OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build();
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
 
 
@@ -72,6 +92,68 @@ public class AuthService {
         String refreshToken = refreshTokenService.createRefreshToken(user.getEmail()).getToken();
         
         return new SigninResponse(accessToken, refreshToken, "Bearer");
+    }
+
+    public SigninResponse googleLogin(String idToken) {
+        if (idToken == null || idToken.isBlank()) {
+            throw new RuntimeException("Google ID token is required");
+        }
+
+        JsonNode payload = verifyGoogleIdToken(idToken);
+        String email = payload.path("email").asText("");
+        boolean emailVerified = "true".equalsIgnoreCase(payload.path("email_verified").asText(""))
+                || payload.path("email_verified").asBoolean(false);
+
+        if (email.isBlank() || !emailVerified) {
+            throw new RuntimeException("Google account email is not verified");
+        }
+
+        if (googleClientId != null && !googleClientId.isBlank()) {
+            String aud = payload.path("aud").asText("");
+            if (!googleClientId.trim().equals(aud)) {
+                throw new RuntimeException("Google token audience mismatch");
+            }
+        }
+
+        String fullName = payload.path("name").asText("");
+        if (fullName.isBlank()) {
+            fullName = email.substring(0, email.indexOf('@'));
+        }
+
+        String resolvedName = fullName;
+        User user = userRepository.findByEmail(email).orElseGet(() -> {
+            User newUser = new User();
+            newUser.setEmail(email);
+            newUser.setFullName(resolvedName);
+            // Random unguessable password so @NotBlank constraint holds for OAuth users
+            newUser.setPassword(passwordEncoder.encode(UUID.randomUUID() + "-" + UUID.randomUUID()));
+            newUser.setRole(Role.ROLE_USER);
+            return userRepository.save(newUser);
+        });
+
+        String accessToken = jwtUtil.generateToken(user.getEmail(), user.getFullName(), user.getRole().toString());
+        String refreshToken = refreshTokenService.createRefreshToken(user.getEmail()).getToken();
+        return new SigninResponse(accessToken, refreshToken, "Bearer");
+    }
+
+    private JsonNode verifyGoogleIdToken(String idToken) {
+        String encoded = URLEncoder.encode(idToken.trim(), StandardCharsets.UTF_8);
+        Request request = new Request.Builder()
+                .url("https://oauth2.googleapis.com/tokeninfo?id_token=" + encoded)
+                .get()
+                .build();
+
+        try (Response response = httpClient.newCall(request).execute()) {
+            String body = response.body() != null ? response.body().string() : "";
+            if (!response.isSuccessful() || body.isBlank()) {
+                throw new RuntimeException("Invalid Google ID token");
+            }
+            return objectMapper.readTree(body);
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to verify Google token: " + e.getMessage(), e);
+        }
     }
 
     public TokenRefreshResponse refreshToken(RefreshTokenRequest request) {

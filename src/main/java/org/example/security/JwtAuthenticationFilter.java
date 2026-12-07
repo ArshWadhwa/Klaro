@@ -36,11 +36,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         System.out.println("Request URI: " + requestURI);
 
         String authHeader = request.getHeader("Authorization");
-        System.out.println("Authorization header: " + authHeader);
 
         // Skip JWT processing entirely for public endpoints
         boolean isPublicEndpoint = requestURI.equals("/auth/signin") ||
                 requestURI.equals("/auth/signup") ||
+                requestURI.equals("/auth/google") ||
                 requestURI.equals("/auth/user") ||
                 requestURI.equals("/auth/refresh") ||
                 requestURI.equals("/index.html") ||
@@ -62,7 +62,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         // For protected endpoints, validate JWT if present
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             String token = authHeader.substring(7);
-            System.out.println("Token: " + token);
             if (jwtUtil.validateToken(token)) {
                 String email = jwtUtil.extractEmail(token);
                 System.out.println("Token validated, email: " + email);

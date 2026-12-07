@@ -108,6 +108,26 @@ public class DocumentService {
 
     // public void chatWithDocument()
 
+    public boolean canUserAccessDocument(Document document, User user) {
+        if (document == null || user == null) {
+            return false;
+        }
+        if (user.getRole() == org.example.entity.Role.ROLE_ADMIN) {
+            return true;
+        }
+        if (document.getUploadedBy() != null && document.getUploadedBy().getId().equals(user.getId())) {
+            return true;
+        }
+        return document.getProject() != null
+                && projectRepository.userHasAccessToProject(document.getProject().getId(), user.getId());
+    }
+
+    public void assertDocumentAccess(Document document, User user) {
+        if (!canUserAccessDocument(document, user)) {
+            throw new RuntimeException("Access denied to this document");
+        }
+    }
+
     public List<DocumentResponse> getUserDocuments(String userEmail) {
         User user = userRepository.findByEmail(userEmail)
                 .orElseThrow(() -> new RuntimeException("User not found"));
@@ -383,9 +403,10 @@ public class DocumentService {
         Document document = documentRepository.findById(documentId)
                 .orElseThrow(() -> new RuntimeException("Document not found"));
 
-        // 2. Get user info
+        // 2. Get user info & check access
         User user = userRepository.findByEmail(userEmail)
                 .orElseThrow(() -> new RuntimeException("User not found"));
+        assertDocumentAccess(document, user);
 
         // 3. ALWAYS save user message first
         ChatMessage userChatMessage = new ChatMessage();
@@ -548,8 +569,9 @@ public class DocumentService {
         // 1. Get document and validate access
         Document document = documentRepository.findById(documentId)
                 .orElseThrow(() -> new RuntimeException("Document not found"));
-
-        // Removed ownership check to allow collaboration
+        User user = userRepository.findByEmail(userEmail)
+                .orElseThrow(() -> new RuntimeException("User not found"));
+        assertDocumentAccess(document, user);
 
         // 2. Get chat history
         List<ChatMessage> messages = chatMessageRepository.findByDocumentOrderByCreatedAtAsc(document);

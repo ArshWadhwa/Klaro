@@ -1,5 +1,6 @@
 package org.example.controller;
 
+import org.example.group.GoogleAuthRequest;
 import org.example.group.SigninRequest;
 import org.example.group.SigninResponse;
 import org.example.group.SignupRequest;
@@ -50,6 +51,16 @@ public class AuthController {
         }
     }
 
+    @PostMapping("/google")
+    public ResponseEntity<?> googleSignin(@Valid @RequestBody GoogleAuthRequest request) {
+        try {
+            SigninResponse response = authService.googleLogin(request.getIdToken());
+            return ResponseEntity.ok(response);
+        } catch (RuntimeException e) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(e.getMessage());
+        }
+    }
+
     @PostMapping("/refresh")
     public ResponseEntity<?> refreshToken(@Valid @RequestBody RefreshTokenRequest request) {
         try {
@@ -78,20 +89,13 @@ public class AuthController {
     @GetMapping("/user")
     public ResponseEntity<UserInfoResponse> getUserEmail(
             @RequestHeader(value = "Authorization", required = false) String token) {
-        System.out.println("Received Authorization header in /auth/user: " + token);
         if (token != null && token.startsWith("Bearer ")) {
-
-            token = token.substring(7); // Remove "Bearer " prefix
+            token = token.substring(7);
             String email = authService.getEmailFromToken(token);
-            System.out.println("Fetched email: " + email); // Log email
-            String fullName = authService.getFullNameFromToken(token); // Fetch fullName from token
-            System.out.println("Fetched fullName in controller: " + fullName); // Log fullName
-            String role = authService.getRoleFromToken(token); // Fetch role from token
-            System.out.println("Fetched role in controller: " + role); // Log role
+            String fullName = authService.getFullNameFromToken(token);
+            String role = authService.getRoleFromToken(token);
             UserInfoResponse response = new UserInfoResponse(null, email, fullName, role);
-            System.out.println("Response object: " + response); // Log response
             return ResponseEntity.ok(response);
-
         }
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(null);
     }
